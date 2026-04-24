@@ -1,0 +1,97 @@
+import numpy as np
+import pandas as pd
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import LSTM, Dense
+from sklearn.preprocessing import MinMaxScaler
+import tensorflow as tf
+
+
+df = pd.read_csv(r"F:\workshop sessions\SOVI\session2-running model\SOVI from 1997-2017.csv")
+
+cities = df['County']
+sovi_values = df.drop(columns=['County', 'County2']).values 
+
+years = np.array([1997, 2007, 2017])  
+
+np.random.seed(42)
+tf.random.set_seed(42)
+
+
+scalers = []
+sovi_scaled = np.zeros_like(sovi_values)
+
+for i in range(sovi_values.shape[1]):
+    sc = MinMaxScaler()
+    sovi_scaled[:, i] = sc.fit_transform(sovi_values[:, i].reshape(-1,1)).flatten()
+    scalers.append(sc)
+
+year_scaler = MinMaxScaler()
+years_scaled = year_scaler.fit_transform(years.reshape(-1,1)).flatten()
+
+
+X, y = [], []
+
+for i in range(sovi_scaled.shape[0]):  
+    seq = [
+        [sovi_scaled[i, 0], years_scaled[0]],   
+        [sovi_scaled[i, 1], years_scaled[1]]   
+    ]
+    X.append(seq)
+    y.append(sovi_scaled[i, 2])                 
+
+X = np.array(X)  
+y = np.array(y)
+
+
+model = Sequential([
+    LSTM(100,activation='relu', return_sequences=False, input_shape=(2, 2)),
+    Dense(50, activation='relu'),
+    Dense(25, activation='relu'),
+    Dense(1)
+])
+
+model.compile(optimizer='adam', loss='mse')
+model.fit(X, y, epochs=100, batch_size=4, verbose=1)
+
+
+def predict_next_step(prev_year, prev_sovi, next_year):
+   
+    prev_year_scaled = year_scaler.transform(np.array(prev_year).reshape(-1,1)).flatten()
+
+    seq = [
+        [prev_sovi[0], prev_year_scaled[0]],
+        [prev_sovi[1], prev_year_scaled[1]]
+    ]
+
+    seq = np.array(seq).reshape(1,2,2)
+    pred_scaled = model.predict(seq, verbose=0)[0,0]
+
+    
+    pred_original = scalers[-1].inverse_transform([[pred_scaled]])[0,0]
+    return pred_scaled, pred_original
+
+
+future_years = [2025, 2027, 2030]
+predictions = {year: [] for year in future_years}
+
+for i in range(sovi_scaled.shape[0]):      
+    
+    sovi_seq = [sovi_scaled[i, 1], sovi_scaled[i, 2]]  
+    year_seq = [2007, 2017]
+
+    for future_year in future_years:
+        pred_scaled, pred_original = predict_next_step(year_seq, sovi_seq, future_year)
+
+        predictions[future_year].append(pred_original)
+       
+        sovi_seq = [sovi_seq[1], pred_scaled]
+        year_seq = [year_seq[1], future_year]
+
+df['2025_Predicted'] = predictions[2025]
+df['2027_Predicted'] = predictions[2027]
+df['2030_Predicted'] = predictions[2030]
+
+df.to_csv(r"F:\workshop sessions\SOVI\session2-running model\sovi_forecast_FINAL.csv", index=False, encoding="utf-8-sig")
+
+print("✅ Final SoVI predictions saved as 'sovi_forecast_FINAL.csv'")
+
